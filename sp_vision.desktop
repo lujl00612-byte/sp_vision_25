@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=SP Vision (Infantry Debug)
+Exec=/bin/bash /home/rm/sp_vision_25/autostart.sh
+Path=/home/rm/sp_vision_25
+Terminal=false
+X-GNOME-Autostart-enabled=true

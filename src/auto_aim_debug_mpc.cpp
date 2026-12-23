@@ -2,10 +2,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <opencv2/opencv.hpp>
+#include <optional>
 #include <thread>
 
+#include "debug_observation.hpp"
 #include "io/camera.hpp"
 #include "io/gimbal/gimbal.hpp"
 #include "tasks/auto_aim/planner/planner.hpp"
@@ -45,8 +48,15 @@ int main(int argc, char * argv[])
   auto_aim::Tracker tracker(config_path, solver);
   auto_aim::Planner planner(config_path);
 
-  tools::ThreadSafeQueue<std::optional<auto_aim::Target>, true> target_queue(1);
-  target_queue.push(std::nullopt);
+  struct Snapshot
+  {
+    std::optional<auto_aim::Target> target;
+    auto_aim::DebugObservation observation;
+  };
+  tools::ThreadSafeQueue<Snapshot, true> target_queue(1);
+  target_queue.push({});
+  std::mutex debug_mutex;
+  std::optional<Eigen::Vector4d> debug_point;
 
   std::atomic<bool> quit = false;
   auto plan_thread = std::thread([&]() {
@@ -54,19 +64,43 @@ int main(int argc, char * argv[])
     uint16_t last_bullet_count = 0;
 
     while (!quit) {
-      auto target = target_queue.front();
+      auto snapshot = target_queue.front();
+      auto & target = snapshot.target;
+      const auto & observation = snapshot.observation;
       auto gs = gimbal.state();
-      auto plan = planner.plan(target, gs.bullet_speed);
+      auto_aim::Plan plan{};
+      if (target && observation.fresh(std::chrono::steady_clock::now())) {
+        plan = planner.plan(target, gs.bullet_speed);
+      }
+
+      // 计算期间也可能过期。仅有预测时禁用自动开火，过期则撤销全部自动指令。
+      const auto latest = target_queue.front().observation;
+      const auto now = std::chrono::steady_clock::now();
+      observation.restrict_plan(plan, latest, now);
+      if (!observation.fresh(now) || !latest.fresh(now)) target.reset();
 
       gimbal.send(
         plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, plan.pitch, plan.pitch_vel,
         plan.pitch_acc);
+
+      {
+        std::lock_guard<std::mutex> lock(debug_mutex);
+        if (plan.control)
+          debug_point = planner.debug_xyza;
+        else
+          debug_point.reset();
+      }
 
       auto fired = gs.bullet_count > last_bullet_count;
       last_bullet_count = gs.bullet_count;
 
       nlohmann::json data;
       data["t"] = tools::delta_time(std::chrono::steady_clock::now(), t0);
+      data["observation_age_ms"] = observation.last_seen
+        ? std::chrono::duration<double, std::milli>(now - *observation.last_seen).count()
+        : -1.0;
+      data["observation_fresh"] = observation.fresh(now) && latest.fresh(now);
+      data["measured"] = observation.measured;
 
       data["gimbal_yaw"] = gs.yaw;
       data["gimbal_yaw_vel"] = gs.yaw_vel;
@@ -106,6 +140,7 @@ int main(int argc, char * argv[])
 
   cv::Mat img;
   std::chrono::steady_clock::time_point t;
+  auto_aim::DebugObservation observation;
 
   while (!exiter.exit()) {
     camera.read(img, t);
@@ -114,10 +149,13 @@ int main(int argc, char * argv[])
     solver.set_R_gimbal2world(q);
     auto armors = yolo.detect(img);
     auto targets = tracker.track(armors, t);
-    if (!targets.empty())
-      target_queue.push(targets.front());
-    else
-      target_queue.push(std::nullopt);
+    if (targets.empty()) {
+      observation = {};
+      target_queue.push({});
+    } else {
+      observation.update(tracker.state(), t);
+      target_queue.push({targets.front(), observation});
+    }
 
     if (!targets.empty()) {
       auto target = targets.front();
@@ -130,10 +168,16 @@ int main(int argc, char * argv[])
         tools::draw_points(img, image_points, {0, 255, 0});
       }
 
-      Eigen::Vector4d aim_xyza = planner.debug_xyza;
-      auto image_points =
-        solver.reproject_armor(aim_xyza.head(3), aim_xyza[3], target.armor_type, target.name);
-      tools::draw_points(img, image_points, {0, 0, 255});
+      std::optional<Eigen::Vector4d> point;
+      {
+        std::lock_guard<std::mutex> lock(debug_mutex);
+        point = debug_point;
+      }
+      if (point && observation.fresh(std::chrono::steady_clock::now())) {
+        auto image_points =
+          solver.reproject_armor(point->head(3), (*point)[3], target.armor_type, target.name);
+        tools::draw_points(img, image_points, {0, 0, 255});
+      }
     }
 
     cv::resize(img, img, {}, 0.5, 0.5);  // 显示时缩小图片尺寸

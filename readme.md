@@ -86,28 +86,18 @@ IMU型号：使用C板内置BMI088作为IMU\
     ./build/auto_aim_test
     ```
 
-4. 注册自启：
-    1. 确保已安装`screen`:
-        ```
-        sudo apt install screen
-        ```
-    2. 创建`.desktop`文件:
-        ```
-        mkdir ~/.config/autostart/
-        touch ~/.config/autostart/sp_vision.desktop
-        ```
-    3. 在该文件中写入:
-        ```
-        [Desktop Entry]
-        Type=Application
-        Exec=/home/rm/Desktop/sp_vision_25/autostart.sh
-        Name=sp_vision
-        ```
-        注: [Exec](https://specifications.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html)必须为绝对路径.
-    4. 确保`autostart.sh`有可执行权限:
-        ```
-        chmod +x autostart.sh
-        ```
+4. 步兵 NUC 桌面登录自启（可选）
+
+    `sp_vision.desktop` 是待部署的模板。仅将工程放到 NUC 上不会启用自启。
+    该入口会打开 OpenCV 调试窗口并向下位机发送控制帧。启用前请确认发射机构已隔离，急停有效。
+
+    - 用户 `rm` 登录图形桌面后，从 `/home/rm/sp_vision_25` 启动
+      `./build/auto_aim_debug_mpc configs/standard3.yaml`。SSH 登录不会触发。
+    - 桌面环境需要能够加载 OpenVINO、海康 SDK 等运行库，访问相机和
+      `/dev/rm_mc02`，并能使用 `flock`。更新源码后需先重新编译对应程序。
+    - 部署时将模板放到 `/home/rm/.config/autostart/sp_vision.desktop`。
+      脚本由 Bash 读取，保留 Linux 的 LF 换行。退出后不会循环重启。
+    - 启动日志位于 `logs/autostart-YYYY-MM-DD.log`。移出桌面自启目录即可取消下次登录启动。
 
 5. USB2CAN设置（可选）
     1. 创建`.rules`文件:
