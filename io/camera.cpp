@@ -13,6 +13,12 @@ Camera::Camera(const std::string & config_path)
   auto yaml = tools::load(config_path);
   auto camera_name = tools::read<std::string>(yaml, "camera_name");
   auto exposure_ms = tools::read<double>(yaml, "exposure_ms");
+  if (yaml["image_rotate_deg"]) {
+    rotate_deg_ = yaml["image_rotate_deg"].as<int>();
+    if (rotate_deg_ != 0 && rotate_deg_ != 90 && rotate_deg_ != 180 && rotate_deg_ != 270) {
+      throw std::runtime_error("Unsupported image_rotate_deg: " + std::to_string(rotate_deg_));
+    }
+  }
 
   if (camera_name == "mindvision") {
     auto gamma = tools::read<double>(yaml, "gamma");
@@ -34,6 +40,13 @@ Camera::Camera(const std::string & config_path)
 void Camera::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
 {
   camera_->read(img, timestamp);
+  if (rotate_deg_ == 90) {
+    cv::rotate(img, img, cv::ROTATE_90_CLOCKWISE);
+  } else if (rotate_deg_ == 180) {
+    cv::rotate(img, img, cv::ROTATE_180);
+  } else if (rotate_deg_ == 270) {
+    cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE);
+  }
 }
 
 }  // namespace io

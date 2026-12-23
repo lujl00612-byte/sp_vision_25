@@ -23,6 +23,7 @@ public:
 
 private:
   std::unique_ptr<CameraBase> camera_;
+  int rotate_deg_ = 0;
 };
 
 }  // namespace io
